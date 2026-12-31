@@ -39,6 +39,40 @@ def _to_float(value, default=None):
         return default
 
 
+def _to_iso_timestamp(value):
+    if value is None or value == "" or value == 0 or value == "0":
+        return None
+
+    if isinstance(value, (int, float)):
+        if value <= 0:
+            return None
+        try:
+            return datetime.fromtimestamp(value, tz=timezone.utc).isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned or cleaned == "0":
+            return None
+        try:
+            ts = float(cleaned)
+            if ts <= 0:
+                return None
+            return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+        except ValueError:
+            pass
+        try:
+            dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.isoformat()
+        except ValueError:
+            return None
+
+    return None
+
+
 @app.get("/")
 async def health():
     return {"status": "ok"}
@@ -83,8 +117,8 @@ async def handle_trade(request: Request):
             "profit": _to_float(trade_data.get("profit"), 0.0),
             "commission": _to_float(trade_data.get("commission"), 0.0),
             "swap": _to_float(trade_data.get("swap"), 0.0),
-            "open_time": trade_data.get("open_time"),
-            "close_time": trade_data.get("close_time"),
+            "open_time": _to_iso_timestamp(trade_data.get("open_time")),
+            "close_time": _to_iso_timestamp(trade_data.get("close_time")),
             "status": event_name,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
