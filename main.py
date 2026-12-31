@@ -54,6 +54,7 @@ async def handle_trade(request: Request):
     ticket = _to_int(trade_data.get("ticket"))
     account = _to_int(trade_data.get("account"))
     account_label = trade_data.get("account_label") or ""
+    broker = trade_data.get("broker") or ""
     server = trade_data.get("server") or ""
     account_tag = account_label or (
         f"{account} ({server})" if server else str(account or "unknown")
@@ -71,6 +72,9 @@ async def handle_trade(request: Request):
         row = {
             "ticket": ticket,
             "account": account,
+            "account_label": account_label or None,
+            "broker": broker or None,
+            "server": server or None,
             "symbol": trade_data.get("symbol"),
             "order_type": order_type,
             "lots": _to_float(trade_data.get("lots")),
@@ -109,7 +113,7 @@ async def handle_trade(request: Request):
     if client is not None:
         try:
             response = client.models.generate_content(
-                model="gemini-2.5-flash",
+                model="gemini-3.5-flash-lite",
                 contents=prompt,
             )
             ai_insight = response.text or "Empty AI response"
