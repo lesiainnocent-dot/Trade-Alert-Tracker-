@@ -52,6 +52,13 @@ async def handle_trade(request: Request):
         return {"status": "error", "detail": f"invalid_json: {e}"}
 
     ticket = _to_int(trade_data.get("ticket"))
+    account = _to_int(trade_data.get("account"))
+    account_label = trade_data.get("account_label") or ""
+    server = trade_data.get("server") or ""
+    account_tag = account_label or (
+        f"{account} ({server})" if server else str(account or "unknown")
+    )
+
     event_name = trade_data.get("event") or trade_data.get("status") or "closed"
     order_type = (
         trade_data.get("order_type")
@@ -63,7 +70,7 @@ async def handle_trade(request: Request):
     if supabase is not None and ticket is not None:
         row = {
             "ticket": ticket,
-            "account": _to_int(trade_data.get("account")) or 1857983,
+            "account": account,
             "symbol": trade_data.get("symbol"),
             "order_type": order_type,
             "lots": _to_float(trade_data.get("lots")),
@@ -88,7 +95,7 @@ async def handle_trade(request: Request):
         db_status = "skipped_missing_env"
 
     prompt = f"""
-    Analyze this MT4 trade event ({event_name}) from account {trade_data.get("account", 1857983)}:
+    Analyze this MT4 trade event ({event_name}) from account {account_tag}:
     {trade_data}
 
     Provide a concise breakdown:
@@ -113,7 +120,8 @@ async def handle_trade(request: Request):
     profit = trade_data.get("profit", "Unknown")
 
     message = (
-        f"AI TRADE REVIEW ({event_name.upper()}): {symbol}\n\n"
+        f"AI TRADE REVIEW ({event_name.upper()}): {symbol}\n"
+        f"Account: {account_tag}\n\n"
         f"Result: {profit}\n"
         f"DB Sync: {db_status}\n\n"
         f"{ai_insight}"
