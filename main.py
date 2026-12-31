@@ -13,7 +13,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
 
-client = genai.Client(api_key=GEMINI_API_KEY)
+client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 supabase = (
     create_client(SUPABASE_URL, SUPABASE_KEY)
     if SUPABASE_URL and SUPABASE_KEY
@@ -46,9 +46,18 @@ async def health():
 
 @app.post("/webhook")
 async def handle_trade(request: Request):
-    trade_data = await request.json()
+    try:
+        trade_data = await request.json()
+    except Exception as e:
+        return {"status": "error", "detail": f"invalid_json: {e}"}
 
     ticket = _to_int(trade_data.get("ticket"))
+    event_name = trade_data.get("event") or trade_data.get("status") or "closed"
+    order_type = (
+        trade_data.get("order_type")
+        or trade_data.get("type")
+        or trade_data.get("side")
+    )
     db_status = "missing_ticket"
 
     if supabase is not None and ticket is not None:
@@ -56,7 +65,7 @@ async def handle_trade(request: Request):
             "ticket": ticket,
             "account": _to_int(trade_data.get("account")) or 1857983,
             "symbol": trade_data.get("symbol"),
-            "order_type": trade_data.get("order_type") or trade_data.get("type"),
+            "order_type": order_type,
             "lots": _to_float(trade_data.get("lots")),
             "open_price": _to_float(trade_data.get("open_price")),
             "close_price": _to_float(trade_data.get("close_price")),
@@ -65,10 +74,9 @@ async def handle_trade(request: Request):
             "swap": _to_float(trade_data.get("swap"), 0.0),
             "open_time": trade_data.get("open_time"),
             "close_time": trade_data.get("close_time"),
-            "status": trade_data.get("status", "closed"),
+            "status": event_name,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        # Drop None keys so optional columns don't overwrite with nulls if omitted
         row = {k: v for k, v in row.items() if v is not None}
 
         try:
@@ -80,7 +88,7 @@ async def handle_trade(request: Request):
         db_status = "skipped_missing_env"
 
     prompt = f"""
-    Analyze this closed trade from my MT4 terminal:
+    Analyze this MT4 trade event ({event_name}) from account {trade_data.get("account", 1857983)}:
     {trade_data}
 
     Provide a concise breakdown:
@@ -90,33 +98,42 @@ async def handle_trade(request: Request):
     Keep the feedback actionable and direct.
     """
 
-    try:
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-        )
-        ai_insight = response.text
-    except Exception as e:
-        ai_insight = f"AI analysis failed to generate: {str(e)}"
+    ai_insight = "AI analysis skipped (missing GEMINI_API_KEY)"
+    if client is not None:
+        try:
+            response = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+            )
+            ai_insight = response.text or "Empty AI response"
+        except Exception as e:
+            ai_insight = f"AI analysis failed to generate: {str(e)}"
 
     symbol = trade_data.get("symbol", "Trade")
     profit = trade_data.get("profit", "Unknown")
 
     message = (
-        f"AI TRADE REVIEW: {symbol}\n\n"
+        f"AI TRADE REVIEW ({event_name.upper()}): {symbol}\n\n"
         f"Result: {profit}\n"
         f"DB Sync: {db_status}\n\n"
         f"{ai_insight}"
     )
+    if len(message) > 4000:
+        message = message[:3997] + "..."
 
-    telegram_url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    async with httpx.AsyncClient() as http_client:
-        await http_client.post(
-            telegram_url,
-            json={
-                "chat_id": TELEGRAM_CHAT_ID,
-                "text": message,
-            },
-        )
+    tg_status = "skipped"
+    if TELEGRAM_TOKEN and TELEGRAM_CHAT_ID:
+        telegram_url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+        async with httpx.AsyncClient(timeout=15.0) as http_client:
+            resp = await http_client.post(
+                telegram_url,
+                json={
+                    "chat_id": TELEGRAM_CHAT_ID,
+                    "text": message,
+                },
+            )
+            tg_status = f"http_{resp.status_code}"
+            if resp.status_code >= 400:
+                print("Telegram send error:", resp.status_code, resp.text)
 
-    return {"status": "analyzed", "db": db_status}
+    return {"status": "analyzed", "db": db_status, "telegram": tg_status}
