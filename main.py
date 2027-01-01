@@ -81,6 +81,57 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/pair-guide")
+async def pair_guide(month: int | None = None):
+    if supabase is None:
+        return {"best": "", "ignore": "", "error": "missing_supabase_env"}
+
+    target_month = month or datetime.now(timezone.utc).month
+
+    try:
+        res = (
+            supabase.table("trades")
+            .select("symbol, profit, close_time, open_time")
+            .execute()
+        )
+        rows = res.data or []
+    except Exception as e:
+        return {"best": "", "ignore": "", "error": str(e)}
+
+    pnl_by_symbol: dict[str, float] = {}
+    for row in rows:
+        raw_ts = row.get("close_time") or row.get("open_time")
+        iso_ts = _to_iso_timestamp(raw_ts)
+        if not iso_ts:
+            continue
+        try:
+            dt = datetime.fromisoformat(iso_ts)
+        except ValueError:
+            continue
+        if dt.month != target_month:
+            continue
+
+        symbol = str(row.get("symbol") or "").strip().upper()
+        if not symbol or symbol == "UNKNOWN":
+            continue
+        pnl = _to_float(row.get("profit"), 0.0)
+        pnl_by_symbol[symbol] = pnl_by_symbol.get(symbol, 0.0) + pnl
+
+    if not pnl_by_symbol:
+        return {"month": target_month, "best": "", "ignore": "", "csv": ""}
+
+    ranked = sorted(pnl_by_symbol.items(), key=lambda x: x[1], reverse=True)
+    best_pair = ranked[0][0]
+    ignore_pair = ranked[-1][0] if len(ranked) > 1 else ""
+
+    return {
+        "month": target_month,
+        "best": best_pair,
+        "ignore": ignore_pair,
+        "csv": f"{best_pair},{ignore_pair}",
+    }
+
+
 @app.post("/webhook")
 async def handle_trade(request: Request):
     try:
