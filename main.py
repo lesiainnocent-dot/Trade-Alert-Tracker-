@@ -105,6 +105,10 @@ async def handle_trade(request: Request):
     ).strip()
     event_upper = event_name.upper()
 
+    # Quiet heartbeat / online check-ins without affecting TEST_OOB (999999)
+    if event_upper == "HOLD_ALERT" or ticket == 0:
+        return {"status": "ignored", "reason": "heartbeat_filtered"}
+
     raw_order_type = (
         trade_data.get("order_type")
         or trade_data.get("type")
