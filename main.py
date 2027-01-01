@@ -138,6 +138,9 @@ async def handle_trade(request: Request):
     elif supabase is None:
         db_status = "skipped_missing_env"
 
+    if str(event_name).lower() == "history":
+        return {"status": "synced", "db": db_status, "telegram": "skipped_history"}
+
     account_meta = f" | Bal: {balance} | Eq: {equity} {currency}".strip()
 
     prompt = f"""
