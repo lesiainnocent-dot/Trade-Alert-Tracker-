@@ -90,6 +90,9 @@ async def handle_trade(request: Request):
     account_label = trade_data.get("account_label") or ""
     broker = trade_data.get("broker") or ""
     server = trade_data.get("server") or ""
+    currency = trade_data.get("currency") or ""
+    balance = _to_float(trade_data.get("balance"))
+    equity = _to_float(trade_data.get("equity"))
     account_tag = account_label or (
         f"{account} ({server})" if server else str(account or "unknown")
     )
@@ -109,6 +112,9 @@ async def handle_trade(request: Request):
             "account_label": account_label or None,
             "broker": broker or None,
             "server": server or None,
+            "currency": currency or None,
+            "balance": balance,
+            "equity": equity,
             "symbol": trade_data.get("symbol"),
             "order_type": order_type,
             "lots": _to_float(trade_data.get("lots")),
@@ -132,8 +138,10 @@ async def handle_trade(request: Request):
     elif supabase is None:
         db_status = "skipped_missing_env"
 
+    account_meta = f" | Bal: {balance} | Eq: {equity} {currency}".strip()
+
     prompt = f"""
-    Analyze this MT4 trade event ({event_name}) from account {account_tag}:
+    Analyze this MT4 trade event ({event_name}) from account {account_tag}{account_meta}:
     {trade_data}
 
     Provide a concise breakdown:
@@ -159,7 +167,9 @@ async def handle_trade(request: Request):
 
     message = (
         f"AI TRADE REVIEW ({event_name.upper()}): {symbol}\n"
-        f"Account: {account_tag}\n\n"
+        f"Account: {account_tag}\n"
+        f"Balance: {balance if balance is not None else 'N/A'} | "
+        f"Equity: {equity if equity is not None else 'N/A'} {currency}\n\n"
         f"Result: {profit}\n"
         f"DB Sync: {db_status}\n\n"
         f"{ai_insight}"
