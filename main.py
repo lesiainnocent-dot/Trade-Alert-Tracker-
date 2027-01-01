@@ -1,8 +1,8 @@
-import os
 from datetime import datetime, timezone
-import httpx
+import os
 from fastapi import FastAPI, Request
 from google import genai
+import httpx
 from supabase import create_client
 
 app = FastAPI()
@@ -19,6 +19,9 @@ supabase = (
     if SUPABASE_URL and SUPABASE_KEY
     else None
 )
+
+DIAGNOSTIC_EVENTS = {"TEST", "TEST_OOB", "PING", "DIAGNOSTIC"}
+DIAGNOSTIC_TICKETS = {0, 999999}
 
 
 def _to_int(value):
@@ -87,25 +90,38 @@ async def handle_trade(request: Request):
 
     ticket = _to_int(trade_data.get("ticket"))
     account = _to_int(trade_data.get("account"))
-    account_label = trade_data.get("account_label") or ""
-    broker = trade_data.get("broker") or ""
-    server = trade_data.get("server") or ""
-    currency = trade_data.get("currency") or ""
+    account_label = str(trade_data.get("account_label") or "").strip()
+    broker = str(trade_data.get("broker") or "").strip()
+    server = str(trade_data.get("server") or "").strip()
+    currency = str(trade_data.get("currency") or "").strip()
     balance = _to_float(trade_data.get("balance"))
     equity = _to_float(trade_data.get("equity"))
     account_tag = account_label or (
         f"{account} ({server})" if server else str(account or "unknown")
     )
 
-    event_name = trade_data.get("event") or trade_data.get("status") or "closed"
-    order_type = (
+    event_name = str(
+        trade_data.get("event") or trade_data.get("status") or "closed"
+    ).strip()
+    event_upper = event_name.upper()
+
+    raw_order_type = (
         trade_data.get("order_type")
         or trade_data.get("type")
         or trade_data.get("side")
     )
+    order_type = str(raw_order_type).strip().upper() if raw_order_type else "UNKNOWN"
+
+    is_diagnostic = (
+        event_upper in DIAGNOSTIC_EVENTS
+        or (ticket is not None and ticket in DIAGNOSTIC_TICKETS)
+    )
+
     db_status = "missing_ticket"
 
-    if supabase is not None and ticket is not None:
+    if is_diagnostic:
+        db_status = "skipped_diagnostic"
+    elif supabase is not None and ticket is not None:
         row = {
             "ticket": ticket,
             "account": account,
@@ -115,7 +131,7 @@ async def handle_trade(request: Request):
             "currency": currency or None,
             "balance": balance,
             "equity": equity,
-            "symbol": trade_data.get("symbol"),
+            "symbol": trade_data.get("symbol") or "UNKNOWN",
             "order_type": order_type,
             "lots": _to_float(trade_data.get("lots")),
             "open_price": _to_float(trade_data.get("open_price")),
@@ -138,7 +154,7 @@ async def handle_trade(request: Request):
     elif supabase is None:
         db_status = "skipped_missing_env"
 
-    if str(event_name).lower() == "history":
+    if event_upper == "HISTORY":
         return {"status": "synced", "db": db_status, "telegram": "skipped_history"}
 
     account_meta = f" | Bal: {balance} | Eq: {equity} {currency}".strip()
@@ -169,7 +185,7 @@ async def handle_trade(request: Request):
     profit = trade_data.get("profit", "Unknown")
 
     message = (
-        f"AI TRADE REVIEW ({event_name.upper()}): {symbol}\n"
+        f"AI TRADE REVIEW ({event_upper}): {symbol}\n"
         f"Account: {account_tag}\n"
         f"Balance: {balance if balance is not None else 'N/A'} | "
         f"Equity: {equity if equity is not None else 'N/A'} {currency}\n\n"
